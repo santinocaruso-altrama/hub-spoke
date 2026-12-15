@@ -1,0 +1,74 @@
+---
+- name: Installa nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Rimuove il sito di default
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Configurazione globale (nasconde la versione)
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/10-psn.conf
+    mode: "0644"
+    content: |
+      server_tokens off;
+      # L'IP reale del client arriva da Application Gateway
+      set_real_ip_from {{ appgw_subnet_prefix }};
+      real_ip_header X-Forwarded-For;
+  notify: Reload nginx
+
+- name: Crea la document root
+  ansible.builtin.file:
+    path: "{{ webserver_root }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Pubblica i contenuti del sito
+  ansible.builtin.copy:
+    src: site/
+    dest: "{{ webserver_root }}/"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+
+- name: Virtual host del sito
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: /etc/nginx/sites-available/site.conf
+    mode: "0644"
+  notify: Reload nginx
+  # Un file con il solo blocco server{} non si valida da solo: "nginx -t" più
+  # sotto controlla la configurazione completa prima del reload dei handler.
+
+- name: Abilita il virtual host
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/site.conf
+    dest: /etc/nginx/sites-enabled/site.conf
+    state: link
+  notify: Reload nginx
+
+- name: Verifica la configurazione nginx
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Avvia nginx
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: Applica subito le modifiche
+  ansible.builtin.meta: flush_handlers
+
+- name: Controlla l'endpoint della probe di Application Gateway
+  ansible.builtin.uri:
+    url: http://127.0.0.1/healthz
+    headers:
+      Host: "{{ site_hostname }}"
+    status_code: 200

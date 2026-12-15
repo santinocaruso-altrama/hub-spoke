@@ -1,0 +1,4 @@
+---
+# Valori comuni; site_hostname, firewall_private_ip e prefissi delle subnet
+# arrivano dall'inventario generato da scripts/bastion-inventory.sh.
+timezone: Europe/Rome

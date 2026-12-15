@@ -1,0 +1,13 @@
+---
+pa_domain: ente.onmicrosoft.com
+pa_users:
+  - upn_prefix: mario.rossi
+    display_name: Mario Rossi
+    groups:
+      - grp-psn-pa-spoke
+      - grp-psn-pa-hub-reader
+  - upn_prefix: anna.bianchi
+    display_name: Anna Bianchi
+    groups:
+      - grp-psn-pa-fw-policy
+      - grp-psn-pa-hsm-reader

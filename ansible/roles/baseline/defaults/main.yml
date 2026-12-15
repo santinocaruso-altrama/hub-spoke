@@ -1,0 +1,13 @@
+---
+baseline_packages:
+  - unattended-upgrades
+  - chrony
+  - auditd
+  - audispd-plugins
+  - apparmor-utils
+  - ufw
+baseline_unattended_reboot: true
+baseline_unattended_reboot_time: "03:30"
+baseline_ssh_allow_users: "{{ ansible_user }}"
+# Verifica che la VM usi il DNS proxy del firewall (manuale §3.2.3)
+baseline_check_dns: true

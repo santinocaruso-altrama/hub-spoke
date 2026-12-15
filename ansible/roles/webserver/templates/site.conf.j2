@@ -1,0 +1,43 @@
+# {{ ansible_managed }}
+server {
+    listen 80;
+    server_name {{ site_hostname }};
+    root {{ webserver_root }};
+    index index.html;
+
+    # Il TLS termina su Application Gateway; qui si aggiungono gli header di sicurezza.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # Probe di Application Gateway
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    location ~ /\. {
+        deny all;
+    }
+}
+
+# Richieste senza Host valido (scansioni dirette all'IP)
+server {
+    listen 80 default_server;
+    server_name _;
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+    location / {
+        return 444;
+    }
+}

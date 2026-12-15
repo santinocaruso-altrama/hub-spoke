@@ -1,0 +1,67 @@
+---
+# Concede alla Managed Identity "id-<prefix>-hsm-access" l'uso delle chiavi del
+# Managed HSM (manuale §3.4). Da eseguire a cura del PSN DOPO:
+#   1. terraform apply (fase 1)
+#   2. attivazione dell'HSM (download del security domain)
+#   3. import BYOK delle chiavi dalla piattaforma Thales CipherTrust
+#
+# Il ruolo è RBAC locale dell'HSM (data plane): Terraform non può assegnarlo
+# prima dell'attivazione, per questo è un passo separato.
+#
+#   ansible-playbook playbooks/hsm-grant.yml
+#   ansible-playbook playbooks/hsm-grant.yml -e hsm_key_scope=/keys/vm-standard-prod
+- name: Assegna "Managed HSM Crypto Service Encryption User" alla identity dei workload
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    tf_dir: "{{ playbook_dir }}/../../terraform"
+    # /keys = tutte le chiavi. Per il minimo privilegio: /keys/<nome-chiave>
+    hsm_key_scope: /keys
+  tasks:
+    - name: Legge gli output Terraform
+      ansible.builtin.command: terraform -chdir={{ tf_dir }} output -json managed_hsm
+      register: tf_hsm
+      changed_when: false
+
+    - name: Estrae nome HSM e principal della identity
+      ansible.builtin.set_fact:
+        hsm: "{{ tf_hsm.stdout | from_json }}"
+
+    - name: Verifica che l'HSM esista
+      ansible.builtin.assert:
+        that: hsm.name is not none
+        fail_msg: Managed HSM non creato da Terraform (create_managed_hsm = false).
+
+    - name: Legge le assegnazioni esistenti
+      ansible.builtin.command: >-
+        az keyvault role assignment list
+        --hsm-name {{ hsm.name }}
+        --assignee {{ hsm.access_principal_id }}
+        --scope {{ hsm_key_scope }}
+        --query "[?roleName=='Managed HSM Crypto Service Encryption User'] | length(@)"
+        -o tsv
+      register: existing
+      changed_when: false
+
+    - name: Crea l'assegnazione
+      ansible.builtin.command: >-
+        az keyvault role assignment create
+        --hsm-name {{ hsm.name }}
+        --role "Managed HSM Crypto Service Encryption User"
+        --assignee-object-id {{ hsm.access_principal_id }}
+        --assignee-principal-type ServicePrincipal
+        --scope {{ hsm_key_scope }}
+      when: existing.stdout | int == 0
+      changed_when: true
+
+    - name: Elenca le chiavi disponibili
+      ansible.builtin.command: az keyvault key list --hsm-name {{ hsm.name }} --query "[].kid" -o tsv
+      register: keys
+      changed_when: false
+
+    - name: Prossimo passo
+      ansible.builtin.debug:
+        msg:
+          - "Chiavi nell'HSM: {{ keys.stdout_lines | default([]) }}"
+          - "Impostare cmk_key_id in terraform.tfvars con una di queste e rilanciare terraform apply (fase 2)."

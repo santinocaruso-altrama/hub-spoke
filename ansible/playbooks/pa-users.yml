@@ -1,0 +1,99 @@
+---
+# Onboarding delle utenze cloud native della PA (manuale §3.1.5): crea l'utente
+# in Entra ID e lo aggiunge ai gruppi predefiniti dal PSN.
+# Va eseguito con un'utenza membro di grp-<prefix>-pa-user-admin (User Administrator).
+#
+#   ansible-playbook playbooks/pa-users.yml -e @pa-users.example.yml
+#
+# Le password iniziali finiscono in .secrets/initial-passwords.csv (permessi 0600):
+# spostarle subito nella cassaforte digitale e cancellare il file.
+- name: Onboarding utenze PA
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pa_domain: ""          # es. ente.onmicrosoft.com
+    pa_users: []           # vedi pa-users.example.yml
+    secrets_dir: "{{ playbook_dir }}/../.secrets"
+  tasks:
+    - name: Controlla i parametri
+      ansible.builtin.assert:
+        that:
+          - pa_domain | length > 0
+          - pa_users | length > 0
+
+    - name: Crea la cartella dei segreti locali
+      ansible.builtin.file:
+        path: "{{ secrets_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Verifica se l'utente esiste
+      ansible.builtin.command: az ad user show --id {{ item.upn_prefix }}@{{ pa_domain }} --query id -o tsv
+      loop: "{{ pa_users }}"
+      loop_control:
+        label: "{{ item.upn_prefix }}"
+      register: user_show
+      failed_when: false
+      changed_when: false
+
+    - name: Genera una password iniziale per ogni utente da creare
+      ansible.builtin.set_fact:
+        new_users: "{{ new_users | default({}) | combine({item.item.upn_prefix: {
+          'display_name': item.item.display_name,
+          'password': lookup('ansible.builtin.password', '/dev/null', length=20, chars=['ascii_letters', 'digits', '!@#%+='])}}) }}"
+      loop: "{{ user_show.results }}"
+      loop_control:
+        label: "{{ item.item.upn_prefix }}"
+      when: item.rc != 0
+      no_log: true
+
+    - name: Crea gli utenti mancanti (cambio password al primo accesso, MFA imposta dal tenant)
+      ansible.builtin.command:
+        argv:
+          - az
+          - ad
+          - user
+          - create
+          - --display-name
+          - "{{ item.value.display_name }}"
+          - --user-principal-name
+          - "{{ item.key }}@{{ pa_domain }}"
+          - --password
+          - "{{ item.value.password }}"
+          - --force-change-password-next-sign-in
+          - "true"
+      loop: "{{ new_users | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      changed_when: true
+      no_log: true
+
+    - name: Salva le password iniziali dei nuovi utenti
+      ansible.builtin.lineinfile:
+        path: "{{ secrets_dir }}/initial-passwords.csv"
+        line: "{{ item.key }}@{{ pa_domain }};{{ item.value.password }}"
+        create: true
+        mode: "0600"
+      loop: "{{ new_users | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+
+    - name: Aggiunge gli utenti ai gruppi PSN
+      ansible.builtin.shell: |
+        set -euo pipefail
+        uid=$(az ad user show --id "{{ item.0.upn_prefix }}@{{ pa_domain }}" --query id -o tsv)
+        if [ "$(az ad group member check --group "{{ item.1 }}" --member-id "$uid" --query value -o tsv)" = "true" ]; then
+          echo unchanged
+        else
+          az ad group member add --group "{{ item.1 }}" --member-id "$uid"
+          echo added
+        fi
+      args:
+        executable: /bin/bash
+      loop: "{{ pa_users | subelements('groups') }}"
+      loop_control:
+        label: "{{ item.0.upn_prefix }} -> {{ item.1 }}"
+      register: membership
+      changed_when: "'added' in membership.stdout"

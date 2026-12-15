@@ -1,0 +1,9 @@
+---
+# Configurazione delle VM web del piccolo sito.
+# Prima: scripts/bastion-inventory.sh start
+- name: Baseline di sicurezza e web server
+  hosts: web
+  become: true
+  roles:
+    - baseline
+    - webserver

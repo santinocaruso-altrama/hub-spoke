@@ -1,0 +1,25 @@
+#cloud-config
+# Controller Ansible PSN: Ansible dai repository Ubuntu (include ansible.posix e
+# community.general), chiave SSH verso le VM web, inventario pronto.
+package_update: true
+packages:
+  - ansible
+  - git
+  - jq
+
+write_files:
+  - path: /etc/ansible-psn/hosts.yml
+    permissions: "0644"
+    content: |
+      ${indent(6, inventory)}
+  - path: /etc/profile.d/ansible-psn.sh
+    permissions: "0644"
+    content: |
+      export ANSIBLE_INVENTORY=/etc/ansible-psn/hosts.yml
+      export ANSIBLE_PRIVATE_KEY_FILE=$HOME/.ssh/id_ed25519
+  - path: /home/${admin_username}/.ssh/id_ed25519
+    owner: ${admin_username}:${admin_username}
+    permissions: "0600"
+    defer: true
+    content: |
+      ${indent(6, private_key)}
